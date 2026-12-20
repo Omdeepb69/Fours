@@ -14,7 +14,8 @@ address() { grep -oE 'url=https://[^ ]+' .ngrok.log 2>/dev/null | tail -1 | cut 
 
 case "${1:-}" in
   start)
-    docker compose up -d --wait --remove-orphans
+    echo "Starting the services..."
+    docker compose --progress quiet up -d --wait --remove-orphans
     if [[ ${2:-} == --local ]]; then
       echo "Running on this computer only: http://localhost:$PORT"
       exit 0
@@ -35,7 +36,7 @@ case "${1:-}" in
       exit 1
     fi
     echo "Public address: $(address)"
-    if ! grep -qF "\"$(address)\"" ../web/public/config.json; then
+    if [[ -z ${FOURS_SETUP:-} ]] && ! grep -qF "\"$(address)\"" ../web/public/config.json; then
       echo "The website points somewhere else. Put this address in web/public/config.json, commit, and run ./publish.sh."
     fi ;;
   stop)

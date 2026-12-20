@@ -85,7 +85,7 @@ fi
 echo "The website's address is $site."
 
 say "3. Building (the first time can take several minutes)"
-(cd server && COMPOSE_PARALLEL_LIMIT=2 docker compose build --quiet)
+(cd server && COMPOSE_PARALLEL_LIMIT=2 docker compose --progress quiet build)
 echo "Built."
 
 say "4. Starting"
@@ -93,7 +93,7 @@ if $local_only; then
   server/live.sh start --local
   address="http://localhost:$(sed -n 's/^EDGE_PORT=//p' server/.env)"
 else
-  server/live.sh start | tee server/setup.log
+  FOURS_SETUP=1 server/live.sh start | tee server/setup.log
   address=$(sed -n 's/^Public address: //p' server/setup.log)
   rm -f server/setup.log
 fi
