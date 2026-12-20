@@ -23,7 +23,11 @@ case "${1:-}" in
       : > .ngrok.log
       setsid nohup ngrok http "127.0.0.1:$PORT" --log "$PWD/.ngrok.log" --log-format logfmt >/dev/null 2>&1 &
       echo $! > $PID
-      for _ in $(seq 75); do [[ -n $(address) ]] && break; running || [[ $_ -lt 5 ]] || break; sleep 0.2; done
+      for try in $(seq 75); do
+        if [[ -n $(address) ]]; then break; fi
+        if ((try > 10)) && ! running; then break; fi
+        sleep 0.2
+      done
     fi
     if [[ -z $(address) ]]; then
       echo "The tunnel didn't open. ngrok says:"
