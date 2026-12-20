@@ -1,4 +1,4 @@
-import Hls, { type ErrorData, type Level } from "hls.js/light";
+import Hls, { type ErrorData, type Level, type LoadPolicy, type RetryConfig } from "hls.js/light";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { TUNNEL_HEADERS, call, streamUrl } from "./api";
 import { PIECE_SECONDS, clock, megabytes, pieceCount, spoken } from "./format";
@@ -7,6 +7,23 @@ import { usePoster } from "./ui";
 const HEIGHTS = [240, 360, 480, 720];
 const AUTO_LIMIT = 480;
 const barHeight = (quality: number) => 28 + 24 * Math.max(0, HEIGHTS.findLastIndex((step) => step <= quality));
+
+const DROPPED_TUNNEL = [0, 404];
+const retryThroughDrops: RetryConfig = {
+  maxNumRetry: 6,
+  retryDelayMs: 1000,
+  maxRetryDelayMs: 6000,
+  shouldRetry: (config, count, _timedOut, response, retry) =>
+    retry || (config != null && count < config.maxNumRetry && DROPPED_TUNNEL.includes(response?.code ?? 0)),
+};
+const loadPolicy = (maxLoadTimeMs: number): LoadPolicy => ({
+  default: {
+    maxTimeToFirstByteMs: 15_000,
+    maxLoadTimeMs,
+    timeoutRetry: { maxNumRetry: 3, retryDelayMs: 0, maxRetryDelayMs: 0 },
+    errorRetry: retryThroughDrops,
+  },
+});
 
 export function Player({ id, title, duration }: { id: string; title: string; duration: number }) {
   const frame = useRef<HTMLDivElement>(null);
@@ -39,6 +56,10 @@ export function Player({ id, title, duration }: { id: string; title: string; dur
     let recovered = false;
     const hls = new Hls({
       autoStartLoad: false,
+      startLevel: -1,
+      manifestLoadPolicy: loadPolicy(20_000),
+      playlistLoadPolicy: loadPolicy(20_000),
+      fragLoadPolicy: loadPolicy(120_000),
       maxBufferLength: 24,
       maxMaxBufferLength: 24,
       backBufferLength: 60,

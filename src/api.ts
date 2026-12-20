@@ -72,19 +72,35 @@ export function errorFrom(status: number, body: string) {
   return new ApiError(status, `${detail.charAt(0).toUpperCase()}${detail.slice(1)}.`);
 }
 
+const DROP_PAUSE_MS = 2500;
+
+async function fetchThroughDrop(url: string, init: () => RequestInit, signal?: AbortSignal) {
+  try {
+    return await fetch(url, init());
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    await new Promise((wake) => setTimeout(wake, DROP_PAUSE_MS));
+    signal?.throwIfAborted();
+    return fetch(url, init());
+  }
+}
+
 type Options = { method?: string; json?: unknown; signal?: AbortSignal; fresh?: boolean };
 
 export async function call<T>(path: string, { method = "GET", json, signal, fresh }: Options = {}): Promise<T> {
-  const timeout = AbortSignal.timeout(35_000);
-  let response: Response;
-  try {
-    response = await fetch(apiUrl(path), {
+  const init = (): RequestInit => {
+    const timeout = AbortSignal.timeout(35_000);
+    return {
       method,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       cache: fresh ? "no-store" : "default",
       headers: json === undefined ? authHeaders() : { ...authHeaders(), "Content-Type": "application/json" },
       body: json === undefined ? undefined : JSON.stringify(json),
-    });
+    };
+  };
+  let response: Response;
+  try {
+    response = await (method === "GET" ? fetchThroughDrop(apiUrl(path), init, signal) : fetch(apiUrl(path), init()));
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new NoSignal();
@@ -101,7 +117,7 @@ export const cachedPoster = (id: string) => readyPosters.get(id);
 export function loadPoster(id: string) {
   const known = posters.get(id);
   if (known) return known;
-  const request = fetch(streamUrl(`${id}/thumb.jpg`), { headers: TUNNEL_HEADERS })
+  const request = fetchThroughDrop(streamUrl(`${id}/thumb.jpg`), () => ({ headers: TUNNEL_HEADERS }))
     .then((response) => {
       if (!response.ok) throw new Error("no poster");
       return response.blob();
