@@ -1,0 +1,33 @@
+version: 1
+name: fours
+description: Upload videos, transcode them to HLS renditions, and watch them.
+nodes:
+  # The only door in. Its response cache makes it a tiny CDN in front of `stream`.
+  gateway:    { type: nginx, config: { hostPort: 8090, cacheEnabled: true, cacheTtlSeconds: 60 } }
+  # Metadata and writes: accounts, upload sessions, videos, likes, comments, search.
+  api:        { type: fastapi-service, config: { replicas: 1, auth: jwt-secret } }
+  # Read-only and stateless: serves playlists and segments. Scales separately from api.
+  stream:     { type: fastapi-service, config: { replicas: 1 } }
+  db:         { type: postgres }
+  # View counters and the trending ranking.
+  cache:      { type: redis }
+  # The RabbitMQ web UI is on 15672 by default: move it if that port is taken.
+  mq:         { type: rabbitmq, config: { managementHostPort: 15673 } }
+  # ffmpeg is CPU and memory heavy: give it room. Its /tmp is RAM and counts against this limit.
+  transcoder: { type: worker, config: { replicas: 1, memoryMb: 1024 } }
+  # Originals, segments and thumbnails. SeaweedFS here, Amazon S3 (or R2, GCS...) in production.
+  media:      { type: object-storage, config: { memoryMb: 512 } }
+edges:
+  # 30 s: stitching hundreds of upload parts takes longer than the default 5 s.
+  - { from: gateway, to: api, config: { path: /api, stripPrefix: true, timeoutMs: 30000 } }
+  - { from: gateway, to: stream, config: { path: /stream, stripPrefix: true } }
+  - { from: api, to: db }
+  - { from: api, to: cache }
+  - { from: api, to: media, config: { bucket: videos } }
+  - { from: api, to: mq, config: { queue: transcode } }
+  # prefetch 1: a transcode takes minutes, so a worker holds one job at a time
+  # and leaves the rest in the queue for the other replica.
+  - { from: transcoder, to: mq, config: { mode: consume, queue: transcode, prefetch: 1, maxRetries: 2 } }
+  - { from: transcoder, to: media, config: { bucket: videos } }
+  - { from: transcoder, to: db }
+  - { from: stream, to: media, config: { bucket: videos } }

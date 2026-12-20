@@ -1,0 +1,5 @@
+# Your own Python dependencies for this service, one per line.
+# Covise manages the ones it needs in gen/requirements.txt.
+# A static ffmpeg binary shipped as a Python wheel: the Dockerfile is Covise's, so
+# this is how the worker gets ffmpeg without editing it.
+imageio-ffmpeg>=0.6,<0.7

@@ -1,0 +1,25 @@
+# Yours, not Covise's: docker compose merges this over docker-compose.yml.
+services:
+  edge:
+    image: nginx:1.29-alpine
+    # nginx's own start script fills in SITE_ORIGIN, and only that: $variables of nginx stay as they are.
+    environment:
+      SITE_ORIGIN: ${SITE_ORIGIN:?is missing. Run ./setup.sh first}
+      NGINX_ENVSUBST_FILTER: ^SITE_ORIGIN$$
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+    volumes: ["./edge/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro"]
+    ports: ["127.0.0.1:${EDGE_PORT:-8091}:8080"]
+    depends_on: { gateway: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"], interval: 5s, timeout: 3s, retries: 10 }
+    restart: unless-stopped
+    deploy: { resources: { limits: { memory: 48m } } }
+  gateway:
+    ports: !override ["127.0.0.1:${GATEWAY_PORT:-8090}:80"]
+  mq:
+    ports: !override ["127.0.0.1:${MQ_UI_PORT:-15673}:15672"]
+  api:
+    environment: { JWT_TOKEN_MINUTES: "720" }
+  transcoder:
+    deploy: { resources: { limits: { cpus: "2.5" } } }  # leave the laptop usable while it encodes
+  media:
+    stop_grace_period: 40s  # it waits 10 s before saving and closing, which is Docker's whole default allowance

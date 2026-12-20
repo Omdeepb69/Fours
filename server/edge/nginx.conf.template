@@ -1,0 +1,69 @@
+# The only thing the tunnel can reach. It allows a short list of paths, adds CORS for
+# the website (SITE_ORIGIN in .env), slows down password guessing, and passes the rest to the gateway.
+worker_processes 1;
+events { worker_connections 1024; }
+http {
+    server_tokens off;
+    access_log /dev/stdout;
+    client_max_body_size 10m;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+
+    map $http_origin $cors_origin {
+        default "";
+        "${SITE_ORIGIN}" $http_origin;
+        "http://localhost:5173" $http_origin;
+    }
+
+    # Every request arrives from the tunnel's address, so also count by forwarded address.
+    # That header can be forged, so a total limit backs it up.
+    limit_req_zone $http_x_forwarded_for zone=auth_client:1m rate=10r/m;
+    limit_req_zone $server_name zone=auth_total:1m rate=60r/m;
+    limit_req_zone $http_x_forwarded_for zone=client:5m rate=40r/s;
+    limit_req_status 429;
+
+    add_header Access-Control-Allow-Origin $cors_origin always;
+    add_header Vary Origin always;
+    add_header X-Content-Type-Options nosniff always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_read_timeout 60s;
+
+    server {
+        listen 8080;
+        server_name edge;
+        set $gateway http://gateway:80;
+
+        error_page 418 = @preflight;
+        location @preflight {
+            internal;
+            add_header Access-Control-Allow-Origin $cors_origin always;
+            add_header Access-Control-Allow-Methods "GET, POST, PUT, DELETE" always;
+            add_header Access-Control-Allow-Headers "Authorization, Content-Type, ngrok-skip-browser-warning" always;
+            add_header Access-Control-Max-Age 7200 always;
+            add_header Vary Origin always;
+            return 204;
+        }
+
+        location ~ ^/api/(signup|login)$ {
+            if ($request_method = OPTIONS) { return 418; }
+            limit_req zone=auth_client burst=8 nodelay;
+            limit_req zone=auth_total burst=30 nodelay;
+            proxy_pass $gateway;
+        }
+        location ~ ^/api/(trending|videos)(/|$) {
+            if ($request_method = OPTIONS) { return 418; }
+            limit_req zone=client burst=120 nodelay;
+            proxy_pass $gateway;
+        }
+        location /stream/videos/ {
+            if ($request_method = OPTIONS) { return 418; }
+            limit_req zone=client burst=120 nodelay;
+            proxy_pass $gateway;
+        }
+        location = /health { default_type text/plain; return 200 "ok\n"; }
+        location / { return 404; }
+    }
+}
